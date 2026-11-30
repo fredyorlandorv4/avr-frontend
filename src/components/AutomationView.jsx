@@ -3,6 +3,7 @@ import { CalendarDays, Loader2, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import AutomationExceptions from './AutomationExceptions.jsx';
+import AutomationCalendar from './AutomationCalendar.jsx';
 
 const DAYS = [
   { key: 'statement', label: 'Día de Envío de Estados de Cuenta' },
@@ -15,6 +16,7 @@ export default function AutomationView() {
   const [days, setDays] = useState({ statement: '', collection: '', reminder: '' });
   const [enabled, setEnabled] = useState({});
   const [companies, setCompanies] = useState([]);
+  const [holidays, setHolidays] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -39,6 +41,7 @@ export default function AutomationView() {
         if (!Array.isArray(projects)) throw new Error('No se pudieron cargar las empresas activas.');
         if (active) {
           setCompanies(projects);
+          setHolidays(data.holidays ?? []);
           setDays(Object.fromEntries(DAYS.map(({ key }) => [key, data[`${key}_day`] ?? ''])));
           setEnabled(Object.fromEntries(projects.map((project) => [project.id, Boolean(project.automation_enabled)])));
           setLoaded(true);
@@ -68,6 +71,7 @@ export default function AutomationView() {
       const body = {
         ...Object.fromEntries(DAYS.map(({ key }) => [`${key}_day`, days[key] === '' ? null : Number(days[key])])),
         companies: companies.map((company) => ({ id: company.id, enabled: Boolean(enabled[company.id]) })),
+        holidays,
       };
       const response = await apiFetch('/api/v1/cobros/automation', { method: 'PUT', token: authToken, onUnauthorized: logout, body });
       const data = await response.json().catch(() => ({}));
@@ -121,7 +125,7 @@ export default function AutomationView() {
           <button type="button" onClick={save} disabled={loading || saving || !loaded} className="rounded-lg bg-[#053E68] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? 'Guardando…' : 'Guardar cambios'}</button>
         </div>
       <p role="note" className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600">
-        Revisión diaria a las 8:00 a. m., hora de Guatemala. Si el mes tiene menos días que el configurado, se usará el último día del mes. Los estados de cuenta corresponden a Edificios. Las excepciones se aplican a estados de cuenta y recordatorios.
+        Revisión diaria a las 8:00 a. m., hora de Guatemala. En meses cortos se toma el último día del mes. Los envíos de sábado o viernes feriado se adelantan al día hábil anterior. Los de domingo o feriados de lunes a jueves pasan al siguiente día hábil. Los estados de cuenta corresponden a Edificios. Las excepciones se aplican a estados de cuenta y recordatorios.
       </p>
       {notice && <p role="status" className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">{notice}</p>}
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
@@ -143,6 +147,10 @@ export default function AutomationView() {
           ))}
         </div>
       </section>
+
+      {loaded && (
+        <AutomationCalendar days={days} holidays={holidays} setHolidays={setHolidays} disabled={saving} />
+      )}
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="automation-companies">
         <div className="border-b border-slate-100 px-6 py-5">
