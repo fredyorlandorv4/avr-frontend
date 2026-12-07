@@ -76,7 +76,7 @@ export default function AutomationView() {
       const response = await apiFetch('/api/v1/cobros/automation', { method: 'PUT', token: authToken, onUnauthorized: logout, body });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'No se pudo guardar la automatización.');
-      setNotice('Configuración guardada. Se revisará todos los días a las 8:00 a. m., hora de Guatemala.');
+      setNotice('Configuración guardada.');
     } catch (requestError) {
       if (requestError.message !== 'Unauthorized') setError(requestError.message);
     } finally {
@@ -124,9 +124,6 @@ export default function AutomationView() {
           </button>
           <button type="button" onClick={save} disabled={loading || saving || !loaded} className="rounded-lg bg-[#053E68] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? 'Guardando…' : 'Guardar cambios'}</button>
         </div>
-      <p role="note" className="rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-600">
-        Revisión diaria a las 8:00 a. m., hora de Guatemala. En meses cortos se toma el último día del mes. Los envíos de sábado o viernes feriado se adelantan al día hábil anterior. Los de domingo o feriados de lunes a jueves pasan al siguiente día hábil. Los estados de cuenta corresponden a Edificios. Las excepciones se aplican a estados de cuenta y recordatorios.
-      </p>
       {notice && <p role="status" className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">{notice}</p>}
       {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
@@ -136,6 +133,7 @@ export default function AutomationView() {
           <h3 id="automation-days" className="font-semibold text-[#053E68]">Días de envío</h3>
         </div>
         <p className="mt-1 text-sm text-slate-500">Selecciona un día del mes entre 1 y 31. Deja el campo vacío para desactivar ese tipo de envío.</p>
+        <p className="mt-1 text-sm text-slate-500">En la fecha de envío, se revisa a las 8:00 a. m. y a la 1:00 p. m., hora de Guatemala.</p>
         <div className="mt-5 grid gap-4 md:grid-cols-3">
           {DAYS.map(({ key, label }) => (
             <label key={key} className="block text-sm font-medium text-slate-700">

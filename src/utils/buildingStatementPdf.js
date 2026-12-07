@@ -145,7 +145,6 @@ export async function buildBuildingStatementPdf(statement) {
     const missing = [];
     if (!statement.sap_fields.receipt_number) missing.push('No. recibo');
     if (!statement.sap_fields.payment_date) missing.push('Fecha pago');
-    if (!statement.sap_fields.contract_number) missing.push('No. contrato');
     if (missing.length) {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
