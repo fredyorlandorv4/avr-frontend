@@ -2,6 +2,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import {
   ChevronDown,
   ChevronRight,
+  FileText,
+  Loader2,
   RefreshCw,
   Phone,
   Send,
@@ -24,6 +26,8 @@ import { portfolioClientId } from "../utils/accessScopes.js";
 import { portfolioCurrency, formatPortfolioMoney } from "../utils/portfolioMoney.js";
 import { portfolioMessageSelection as messageSelectionFor } from "../utils/portfolioMessaging.js";
 import { buildingCompanyKey, buildingProjectsByCompany } from "../utils/buildingProjectMatch.js";
+import { downloadBuildingStatement } from "../utils/buildingStatementPdf.js";
+import { logoAsPng } from "./BuildingStatementModal.jsx";
 
 const value = (source, keys, fallback = "") => {
   for (const key of keys) {
@@ -196,6 +200,9 @@ export default function OverduePortfolioView() {
   const [allClients, setAllClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [statementError, setStatementError] = useState("");
+  const [statementLoading, setStatementLoading] = useState(new Set());
+  const statementInFlight = useRef(new Set());
   const [expandedClients, setExpandedClients] = useState(new Set());
   const [expandedLots, setExpandedLots] = useState(new Set());
   const [selectedClientIds, setSelectedClientIds] = useState(new Set());
@@ -722,8 +729,52 @@ export default function OverduePortfolioView() {
   const hasLotMessages = messageSelection?.groups.some((group) => group.body.tipo_cartera === "lotes");
   const blockingSend = sendingMessages && !queueingLots;
 
+  const downloadStatement = async (client) => {
+    if (statementInFlight.current.has(client.id)) return;
+    statementInFlight.current.add(client.id);
+    setStatementLoading(current => new Set(current).add(client.id));
+    setStatementError("");
+    try {
+      const project = client.lots[0]?.sapProject;
+      if (!project || !client.code) throw new Error("El cliente no tiene empresa o código SAP para generar el estado de cuenta.");
+      const query = new URLSearchParams({ project, customer_code: client.code });
+      const [response, configResponse] = await Promise.all([
+        apiFetch(`/api/v1/cobros/building-statements?${query}`, { token: authToken, onUnauthorized: logout }),
+        apiFetch("/api/v1/cobros/reminders/projects", { token: authToken, onUnauthorized: logout }),
+      ]);
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.detail?.message || body.detail || "No se pudo consultar el estado de cuenta.");
+      const configs = configResponse.ok ? await configResponse.json() : [];
+      const projects = buildingProjectsByCompany(configs);
+      const key = buildingCompanyKey(project);
+      const buildingName = projects.get(key);
+      const config = buildingName && configs.find(item => item.active && buildingCompanyKey(item.company_name) === key);
+      let logo = null;
+      if (config?.statement_logo_url) {
+        const logoResponse = await apiFetch(config.statement_logo_url, { token: authToken, onUnauthorized: logout });
+        if (!logoResponse.ok) throw new Error("No se pudo cargar el logo del estado de cuenta.");
+        logo = await logoAsPng(await logoResponse.blob());
+      }
+      await downloadBuildingStatement({
+        ...body,
+        issuer: { ...body.issuer, company: project, logo },
+        customer: { ...body.customer, project: buildingName || project },
+      });
+    } catch (requestError) {
+      if (requestError.message !== "Unauthorized") setStatementError(`No se pudo generar el estado de cuenta de ${client.name}. ${requestError.message}`);
+    } finally {
+      statementInFlight.current.delete(client.id);
+      setStatementLoading(current => {
+        const next = new Set(current);
+        next.delete(client.id);
+        return next;
+      });
+    }
+  };
+
   return (
     <div className="max-w-[1400px] mx-auto space-y-5">
+      {statementError && <p role="alert" className="rounded-lg bg-red-50 p-4 text-sm text-red-700">{statementError}</p>}
       <section className="bg-white rounded-2xl shadow-sm p-6 border border-gray-100">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
@@ -877,6 +928,7 @@ export default function OverduePortfolioView() {
                     "Teléfono principal",
                     "Cuotas atrasadas",
                     "Total pendiente",
+                    "Estados de Cuenta",
                     "",
                   ].map((header, index) => (
                     <th
@@ -949,6 +1001,20 @@ export default function OverduePortfolioView() {
                         <td className="border-l border-gray-100 px-4 py-4 font-semibold text-[#053E68] whitespace-nowrap">
                           {formatPortfolioMoney(client.pendingTotal, client.currency)}
                         </td>
+                        <td className="border-l border-gray-100 px-4 py-4 text-center">
+                          {client.source === "edificios" && (
+                            <button
+                              type="button"
+                              onClick={() => downloadStatement(client)}
+                              disabled={statementLoading.has(client.id)}
+                              aria-label={`Descargar estado de cuenta de ${client.name}`}
+                              title="Descargar estado de cuenta"
+                              className="rounded p-2 text-[#053E68] hover:bg-[#053E68]/10 disabled:opacity-50"
+                            >
+                              {statementLoading.has(client.id) ? <Loader2 className="h-5 w-5 animate-spin" /> : <FileText className="h-5 w-5" />}
+                            </button>
+                          )}
+                        </td>
                         <td className="border-l border-gray-100 px-4 py-4">
                           <button
                             onClick={() =>
@@ -967,7 +1033,7 @@ export default function OverduePortfolioView() {
                       </tr>
                       {clientExpanded && (
                         <tr key={`${client.id}-lots`}>
-                          <td colSpan="7" className="p-4 bg-gray-50">
+                          <td colSpan="8" className="p-4 bg-gray-50">
                             <div className="space-y-3">
                               {client.lots.map((lot) => {
                                 const lotId = JSON.stringify([client.id, lot.project, lot.id]);
@@ -1089,7 +1155,7 @@ export default function OverduePortfolioView() {
                 {visibleClients.length === 0 && (
                   <tr>
                     <td
-                      colSpan="7"
+                      colSpan="8"
                       className="px-4 py-12 text-center text-gray-500"
                     >
                       No hay clientes que coincidan con los filtros.

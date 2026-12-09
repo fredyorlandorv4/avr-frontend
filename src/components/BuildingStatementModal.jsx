@@ -8,7 +8,7 @@ import { buildingCompanyKey, buildingProjectsByCompany } from '../utils/building
 
 const URL = '/api/v1/cobros/building-statements';
 
-async function logoAsPng(blob) {
+export async function logoAsPng(blob) {
   const url = globalThis.URL.createObjectURL(blob);
   try {
     const image = new Image();
