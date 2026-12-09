@@ -31,7 +31,6 @@ export default function BuildingStatementModal({ onClose }) {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState('');
   const [error, setError] = useState('');
-  const [sapInfo, setSapInfo] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -76,7 +75,6 @@ export default function BuildingStatementModal({ onClose }) {
         try { logo = await logoAsPng(await logoResponse.blob()); }
         catch { throw new Error('No se pudo leer el logo del estado de cuenta.'); }
       }
-      setSapInfo(body);
       await downloadBuildingStatement({
         ...body,
         issuer: { ...body.issuer, company: client.project, logo },
@@ -101,10 +99,6 @@ export default function BuildingStatementModal({ onClose }) {
         </header>
         <div className="overflow-y-auto p-5">
           {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-          {sapInfo && <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
-            <p><b>Campos de SAP:</b> No. recibo {sapInfo.sap_fields?.receipt_number ? 'disponible' : 'no disponible'}; fecha de pago {sapInfo.sap_fields?.payment_date ? 'disponible' : 'no disponible'}; no. contrato {sapInfo.sap_fields?.contract_number ? 'disponible' : 'no disponible'}.</p>
-            <details className="mt-2"><summary className="cursor-pointer font-medium">Ver columnas recibidas del procedimiento</summary><p className="mt-1 break-all text-xs">{sapInfo.sap_columns?.join(', ') || 'Sin columnas'}</p></details>
-          </div>}
           {loading ? <div className="flex justify-center p-12"><Loader2 className="h-7 w-7 animate-spin" /></div> :
             clients.length === 0 ? <p className="p-8 text-center text-gray-600">No se encontraron clientes de edificios en SAP.</p> :
               <div className="space-y-2">{clients.map((client) => {
@@ -121,7 +115,6 @@ export default function BuildingStatementModal({ onClose }) {
                 </div>;
               })}</div>}
         </div>
-        <p className="border-t border-gray-200 px-5 py-3 text-xs text-gray-500">El PDF usa datos consultados en SAP. Los números de recibo se muestran únicamente si SAP los proporciona.</p>
       </section>
     </div>,
     document.body,

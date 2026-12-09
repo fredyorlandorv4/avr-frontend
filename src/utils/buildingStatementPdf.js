@@ -42,7 +42,7 @@ export async function buildBuildingStatementPdf(statement) {
     doc.setDrawColor(100, 113, 127);
     doc.rect(margin, 52, pageWidth - margin * 2, 27);
     doc.text(`Código cliente: ${customer.code}`, margin + 3, 59);
-    doc.text(`No. contrato: ${contractNumber || 'No disponible en SAP'}`, 115, 59);
+    doc.text(`No. contrato: ${contractNumber || '—'}`, 115, 59);
     const name = doc.splitTextToSize(`Nombre cliente: ${customer.name}`, 95);
     doc.text(name.slice(0, 2), margin + 3, 67);
     doc.text(`No. apartamento: ${unit}`, 115, 67);
@@ -141,15 +141,6 @@ export async function buildBuildingStatementPdf(statement) {
     drawAmount(sum('installment_amount'), 2, y + 8);
     drawAmount(sum('amount_paid'), 4, y + 8);
     drawAmount(sum('balance'), 5, y + 8);
-    y += 17;
-    const missing = [];
-    if (!statement.sap_fields.receipt_number) missing.push('No. recibo');
-    if (!statement.sap_fields.payment_date) missing.push('Fecha pago');
-    if (missing.length) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.text(`Campos no disponibles en la consulta SAP: ${missing.join(', ')}.`, margin, y);
-    }
   }
   return doc;
 }

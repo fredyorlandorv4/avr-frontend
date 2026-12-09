@@ -40,7 +40,7 @@ const displayDate = (delivery) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString("es-GT", { timeZone: "America/Guatemala" });
 };
 
-function DeliveryProgress({ delivery, onCancel, cancelling }) {
+function DeliveryProgress({ delivery, onCancel, cancelling, onRetry, retrying }) {
   const status = statusOf(delivery).key;
   const [progress, setProgress] = useState(0);
   useEffect(() => {
@@ -56,6 +56,7 @@ function DeliveryProgress({ delivery, onCancel, cancelling }) {
     </div>
     <span className="w-9 text-right text-xs tabular-nums text-slate-600">{percent}%</span>
     {canCancel(delivery) && <button type="button" onClick={() => onCancel(delivery)} disabled={cancelling} aria-label={`Cancelar envío a ${delivery.nombre_cliente}`} title="Cancelar envío" className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-40"><X className="h-4 w-4" /></button>}
+    {delivery.retryable && <button type="button" onClick={() => onRetry([delivery.id])} disabled={Boolean(retrying)} aria-label={`Reintentar envío a ${delivery.nombre_cliente}`} title="Reintentar envío" className="rounded p-1 text-blue-700 hover:bg-blue-50 disabled:opacity-40"><RefreshCw className={`h-4 w-4 ${retrying === delivery.id ? 'animate-spin' : ''}`} /></button>}
   </div>;
 }
 
@@ -218,6 +219,7 @@ export default function MessagingQueueView() {
   const [dateEnd, setDateEnd] = useState("");
   const [messagePage, setMessagePage] = useState(1);
   const [cancelling, setCancelling] = useState(false);
+  const [retrying, setRetrying] = useState(null);
   const [notice, setNotice] = useState('');
   const [linkOpen, setLinkOpen] = useState(false);
   const [instances, setInstances] = useState([]);
@@ -228,6 +230,7 @@ export default function MessagingQueueView() {
   const requestInFlight = useRef(false);
   const requestSequence = useRef(0);
   const { from, to, invalid: invalidRange } = messagingDateRange(dateStart, dateEnd, todayInGuatemala());
+  const shouldPoll = to >= todayInGuatemala() || runs.some(run => ['queued', 'running', 'resume_requested'].includes(run.status));
 
   const load = useCallback(
     async (quiet = false) => {
@@ -304,13 +307,17 @@ export default function MessagingQueueView() {
 
   useEffect(() => {
     load();
-    const interval = to >= todayInGuatemala() ? window.setInterval(() => load(true), 5000) : null;
     return () => {
       requestSequence.current += 1;
       requestInFlight.current = false;
-      if (interval) window.clearInterval(interval);
     };
-  }, [load, to]);
+  }, [load]);
+
+  useEffect(() => {
+    if (!shouldPoll) return undefined;
+    const interval = window.setInterval(() => load(true), 5000);
+    return () => window.clearInterval(interval);
+  }, [load, shouldPoll]);
 
   const imagesByProject = useMemo(
     () =>
@@ -357,6 +364,34 @@ export default function MessagingQueueView() {
   const responseError = async response => {
     const payload = await response.json().catch(() => ({}));
     return typeof payload.detail === 'string' ? payload.detail : payload.detail?.message || `Error HTTP ${response.status}`;
+  };
+  const failedIds = deliveries.filter(delivery => delivery.retryable).map(delivery => delivery.id);
+  const retryDeliveries = async (ids, bulk = false) => {
+    if (retrying || !ids.length) return;
+    setRetrying(bulk ? 'all' : ids[0]);
+    let queued = 0;
+    let skipped = 0;
+    try {
+      for (let offset = 0; offset < ids.length; offset += 10000) {
+        const response = await apiFetch('/api/v1/cobros/reminders/deliveries/retry', {
+          method: 'POST', body: ids.slice(offset, offset + 10000), token: authToken, onUnauthorized: logout,
+        });
+        if (!response.ok) throw new Error(await responseError(response));
+        const result = await response.json();
+        queued += result.queued;
+        skipped += result.skipped;
+      }
+      setNotice(queued
+        ? `${queued} en cola para reintentar.${skipped ? ` ${skipped} ya no estaban disponibles para reintento.` : ''}`
+        : 'Los mensajes seleccionados ya no están disponibles para reintento.');
+    } catch (requestError) {
+      if (requestError.message !== 'Unauthorized') {
+        setNotice(`${queued ? `${queued} en cola. ` : ''}${requestError.message}`);
+      }
+    } finally {
+      await load();
+      setRetrying(null);
+    }
   };
   const cancelDelivery = async delivery => {
     if (cancelling) return;
@@ -435,6 +470,11 @@ export default function MessagingQueueView() {
             </p>
           </div>
         </div>
+        <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => retryDeliveries(failedIds, true)} disabled={loading || invalidRange || Boolean(retrying) || !failedIds.length} title="Reintentar los fallidos del período seleccionado" className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold hover:bg-white/20 disabled:opacity-50">
+          <RefreshCw className={`h-4 w-4 ${retrying === 'all' ? 'animate-spin' : ''}`} />
+          Reintentar Fallidos
+        </button>
         <button
           type="button"
           onClick={() => load()}
@@ -445,6 +485,7 @@ export default function MessagingQueueView() {
           Actualizar
         </button>
         <button type="button" onClick={openLinking} className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-semibold hover:bg-white/20"><Link2 className="h-4 w-4" />Vinculación</button>
+        </div>
       </div>
 
       {error && (
@@ -538,7 +579,7 @@ export default function MessagingQueueView() {
                   const status = statusOf(delivery);
                   return (
                     <tr key={delivery.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3"><DeliveryProgress delivery={delivery} onCancel={cancelDelivery} cancelling={cancelling} /></td>
+                      <td className="px-4 py-3"><DeliveryProgress delivery={delivery} onCancel={cancelDelivery} cancelling={cancelling} onRetry={retryDeliveries} retrying={retrying} /></td>
                       <td className="px-4 py-3 text-slate-700">{displayDate(delivery)}</td>
                       <td className="px-4 py-3 text-slate-700">{delivery.codigo_cliente || "—"}</td>
                       <td

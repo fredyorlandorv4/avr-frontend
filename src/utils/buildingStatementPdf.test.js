@@ -20,6 +20,9 @@ test('genera un PDF multipágina con todas las cuotas del estado de cuenta', asy
   assert.equal(pdf.getNumberOfPages(), 2);
   const bytes = Buffer.from(pdf.output('arraybuffer'));
   assert.equal(bytes.subarray(0, 4).toString(), '%PDF');
+  const content = pdf.internal.pages.flat().join('\n');
+  assert.match(content, /Total .*USD/);
+  assert.doesNotMatch(content, /Columnas faltantes|Campos no disponibles|No disponible en SAP/i);
 });
 
 test('separa las unidades en estados de cuenta con encabezado, contrato y saldo propios', async () => {
