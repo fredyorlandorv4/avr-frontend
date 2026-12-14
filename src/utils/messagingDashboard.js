@@ -1,21 +1,16 @@
 import { portfolioClientId } from './accessScopes.js';
 import { overdueInstallmentTotal } from './overdueInstallments.js';
+import { buildingCompanyKey, buildingProjectsByCompany } from './buildingProjectMatch.js';
+import { DEBT_AGE_BUCKETS } from './portfolioMetrics.js';
 
 const normalize = value => String(value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').replace(/\s+/g, ' ');
 
 export function buildMessagingDashboard(clients, deliveries, configs, today, customerDeliveries = [], projectStatus = []) {
-  const projectsByCompany = new Map();
-  for (const config of configs || []) {
-    if (!config.active || !config.company_name || !config.project_name) continue;
-    const key = normalize(config.company_name);
-    const projects = projectsByCompany.get(key) || new Set();
-    projects.add(config.project_name);
-    projectsByCompany.set(key, projects);
-  }
-  const buildingProject = company => {
-    const matches = projectsByCompany.get(normalize(company));
-    return matches?.size === 1 ? [...matches][0] : company;
-  };
+  const projectsByCompany = buildingProjectsByCompany(configs);
+  const buildingProject = company => projectsByCompany.get(buildingCompanyKey(company)) || company;
+  const ages = new Map(['current', ...DEBT_AGE_BUCKETS].map(key => [key, []]));
+  const debtors = [];
+  const cutoff = Date.parse(today);
   const groups = new Map();
   const pendingClients = new Set();
   const pendingProjects = new Set();
@@ -26,23 +21,41 @@ export function buildMessagingDashboard(clients, deliveries, configs, today, cus
   };
   for (const [index, client] of (clients || []).entries()) {
     const source = client.tipo_cartera || 'lotes';
+    // SAP already scopes a client by source, company and (in buildings) project.
+    const customerInfo = { id: index, source, code: client.codigo_cliente, name: client.nombre_cliente || 'Sin nombre',
+      phone: client.telefono_principal, currency: source === 'edificios' ? 'USD' : 'GTQ' };
+    const balances = new Map();
+    const units = [];
     let clientHasPending = Number(client.total_pendiente ?? client.saldo_total) > 0;
     for (const lot of client.lotes || []) {
       const company = source === 'edificios' ? lot.proyecto : client.empresa;
       const project = source === 'edificios' ? buildingProject(company) : lot.proyecto;
       const installments = lot.cuotas_atrasadas ?? lot.cuotas ?? lot.installments ?? [];
       const overdue = installments.filter(item => Number(item.total_a_pagar ?? item.saldo ?? item.monto_pendiente) > 0);
+      const unit = { project, lot: lot.lote };
+      units.push(unit);
+      let overdueCents = 0;
+      const overdueMonths = new Set();
+      for (const item of overdue) {
+        const due = Date.parse(String(item.fecha_compromiso || item.fecha_vencimiento || '').slice(0, 10));
+        const days = (cutoff - due) / 86400000;
+        const cents = Math.round(overdueInstallmentTotal([item], today) * 100);
+        if (!(days > 0 && cents > 0)) continue;
+        overdueCents += cents;
+        overdueMonths.add(String(item.fecha_compromiso || item.fecha_vencimiento).slice(0, 7));
+        const bucket = DEBT_AGE_BUCKETS[Math.min(Math.floor((days - 1) / 30), 4)];
+        if (!balances.has(bucket)) balances.set(bucket, { ...customerInfo, cents: 0, units: new Set() });
+        const balance = balances.get(bucket);
+        balance.cents += cents;
+        balance.units.add(unit);
+      }
       const group = groupFor(source, company, project);
-      const overdueCents = Math.round(overdueInstallmentTotal(overdue, today) * 100);
       group.cents += overdueCents;
       if (overdueCents > 0) {
         const customerKey = normalize(client.codigo_cliente || client.nombre_cliente);
         const customer = group.customers.get(customerKey) || { key: customerKey, code: client.codigo_cliente, name: client.nombre_cliente, cents: 0, installments: 0, sent: 0 };
         customer.cents += overdueCents;
-        customer.installments += new Set(overdue.filter(item => {
-          const date = String(item.fecha_compromiso || item.fecha_vencimiento || '').slice(0, 10);
-          return /^\d{4}-\d{2}-\d{2}$/.test(date) && date < today;
-        }).map(item => String(item.fecha_compromiso || item.fecha_vencimiento).slice(0, 7))).size;
+        customer.installments += overdueMonths.size;
         group.customers.set(customerKey, customer);
       }
       const hasPending = Number(lot.total_pendiente_lote ?? lot.total_pendiente ?? lot.subtotal) > 0 ||
@@ -51,6 +64,18 @@ export function buildMessagingDashboard(clients, deliveries, configs, today, cus
         clientHasPending = true;
         if (company && project) pendingProjects.add(JSON.stringify([source, normalize(company), normalize(project)]));
       }
+    }
+    if (balances.size) {
+      let cents = 0;
+      const projects = new Set();
+      for (const [bucket, balance] of balances) {
+        ages.get(bucket).push({ ...balance, units: [...balance.units] });
+        cents += balance.cents;
+        for (const unit of balance.units) projects.add(unit.project);
+      }
+      debtors.push({ ...customerInfo, cents, projects: [...projects].join(', ') });
+    } else {
+      ages.get('current').push({ ...customerInfo, cents: 0, units });
     }
     if (clientHasPending) pendingClients.add(portfolioClientId(client, index));
   }
@@ -81,6 +106,8 @@ export function buildMessagingDashboard(clients, deliveries, configs, today, cus
     totals.sent += row.sent;
     totals[row.source === 'edificios' ? 'USD' : 'GTQ'] += row.cents;
   }
-  return { rows, totals, pendingClientCount: pendingClients.size, pendingProjectCount: statusByProject.size ? [...statusByProject.values()].filter(Boolean).length : pendingProjects.size,
+  for (const entries of ages.values()) entries.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  debtors.sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name, 'es'));
+  return { rows: rows.filter(row => row.cents || row.sent), totals, ages, debtors, pendingClientCount: pendingClients.size, pendingProjectCount: statusByProject.size ? [...statusByProject.values()].filter(Boolean).length : pendingProjects.size,
     currentProjectCount: [...statusByProject.values()].filter(pending => !pending).length };
 }

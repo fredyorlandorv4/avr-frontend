@@ -40,3 +40,40 @@ test('desglosa saldo vencido y mensajes filtrados por cliente, y cuenta proyecto
   assert.equal(result.currentProjectCount, 1);
   assert.equal(result.pendingProjectCount, 1);
 });
+
+test('una fila por cliente y rango, con saldo solo de las unidades que aportan y sin sumar cuotas futuras', () => {
+  const due = (fecha_compromiso, total_a_pagar) => ({ fecha_compromiso, total_a_pagar });
+  const clients = [
+    { empresa: 'A', codigo_cliente: '1', nombre_cliente: 'Ana', lotes: [
+      { proyecto: 'Norte', lote: 'A', cuotas_atrasadas: [due('2026-12-13', 0.1), due('2026-11-14', 0.2), due('2026-12-14', 500)] },
+      { proyecto: 'Norte', lote: 'B', cuotas_atrasadas: [due('2026-11-13', 15), due('2026-12-15', 300)] },
+    ] },
+    { empresa: 'A', nombre_cliente: 'Luis', lotes: [{ proyecto: 'Norte', lote: 'C', cuotas_atrasadas: [] }] },
+    { empresa: 'B', codigo_cliente: '1', nombre_cliente: 'Pedro', lotes: [
+      { proyecto: 'Sur', lote: 'D', cuotas_atrasadas: [due('2026-08-15', 32), due('2026-08-16', 8)] },
+    ] },
+  ];
+  const { ages, debtors, totals, rows } = buildMessagingDashboard(clients, [], [], '2026-12-14');
+  assert.deepEqual(debtors.map(row => row.cents), [4000, 1530]);
+  assert.deepEqual(ages.get('current').map(row => row.name), ['Luis']);
+  assert.deepEqual(ages.get('1-30d').map(row => row.cents), [30]);
+  assert.equal(ages.get('1-30d')[0].units[0].lot, 'A');
+  assert.deepEqual(ages.get('31-60d').map(row => row.cents), [1500]);
+  assert.equal(ages.get('31-60d')[0].units[0].lot, 'B');
+  assert.equal(ages.get('91-120d')[0].cents, 800);
+  assert.equal(ages.get('+120d')[0].cents, 3200);
+  assert.equal(totals.GTQ, 5530);
+  assert.equal(rows.reduce((sum, row) => sum + row.cents, 0), totals.GTQ);
+  assert.equal([...ages.values()].flat().reduce((sum, row) => sum + row.cents, 0), totals.GTQ);
+});
+
+test('las 20 barras de la referencia cuadran en centavos con el saldo exigible', () => {
+  const amounts = [355051.52, 304984.55, 268757.56, 220116.76, 150486.28, 140279.87,
+    113465.66, 81863.48, 70655.65, 29219.11, 26817.04, 24321.96, 20335.64, 14654.76,
+    11111.10, 10075.29, 5436, 4167.17, 2, 2];
+  const clients = amounts.map((total_a_pagar, index) => ({ empresa: String(index), codigo_cliente: '001',
+    lotes: [{ proyecto: String(index), cuotas_atrasadas: [{ fecha_compromiso: '2026-12-01', total_a_pagar }] }] }));
+  const result = buildMessagingDashboard(clients, [], [], '2026-12-14');
+  assert.equal(result.rows.length, 20);
+  assert.equal(result.totals.GTQ, 185180340);
+});

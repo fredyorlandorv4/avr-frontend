@@ -631,7 +631,7 @@ export default function DashboardView() {
   const canViewMessages = (isAdmin || role === 'supervisor') && sapSources.length > 0;
   return <div className="space-y-5">
     {canViewMessages && <div className="mx-auto flex max-w-[1280px] gap-1 rounded-xl border border-gray-200 bg-white p-1 w-fit" role="group" aria-label="Seleccionar tablero">
-      {[['calls', 'Llamadas'], ['messages', 'Mensajes']].map(([value, label]) => <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)} className={`rounded-lg px-5 py-2 text-sm font-semibold ${view === value ? 'bg-[#053E68] text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{label}</button>)}
+      {[['calls', 'Llamadas'], ['messages', 'Cartera y mensajes']].map(([value, label]) => <button key={value} type="button" aria-pressed={view === value} onClick={() => setView(value)} className={`rounded-lg px-5 py-2 text-sm font-semibold ${view === value ? 'bg-[#053E68] text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{label}</button>)}
     </div>}
     {view === 'messages' && canViewMessages ? <MessagingDashboardView /> : <CallsDashboardView />}
   </div>;
