@@ -77,3 +77,28 @@ test('las 20 barras de la referencia cuadran en centavos con el saldo exigible',
   assert.equal(result.rows.length, 20);
   assert.equal(result.totals.GTQ, 185180340);
 });
+
+test('los lotes de un cliente se cuentan por separado con el saldo del rango correspondiente', () => {
+  const due = (fecha_compromiso, total_a_pagar) => ({ fecha_compromiso, total_a_pagar });
+  const clients = [
+    { empresa: 'Empresa A', codigo_cliente: 'C1', nombre_cliente: 'Ana', lotes: [
+      { proyecto: 'Proyecto', lote: '1', cuotas_atrasadas: [due('2026-10-31', 12), due('2026-12-01', 20), due('2026-12-02', 8)] },
+      { proyecto: 'Proyecto', lote: '2', cuotas_atrasadas: [due('2026-11-30', 5)] },
+      { proyecto: 'Proyecto', lote: '3', cuotas_atrasadas: [due('2026-12-15', 99)] },
+      { proyecto: 'Proyecto', lote: '4', cuotas_atrasadas: [] },
+    ] },
+    { tipo_cartera: 'edificios', empresa: 'Empresa B', codigo_cliente: 'C1', nombre_cliente: 'Luis', lotes: [
+      { proyecto: 'Edificio', lote: '101', cuotas_atrasadas: [due('2026-11-30', 15)] },
+    ] },
+  ];
+  const { ages, lotAges, overdueLotCount, debtors, totals } =
+    buildMessagingDashboard(clients, [], [], '2026-12-15');
+
+  assert.equal(overdueLotCount, 2);
+  assert.deepEqual(lotAges.get('current').map(row => row.units[0].lot), ['3', '4']);
+  assert.deepEqual(lotAges.get('1-30d').map(row => [row.units[0].lot, row.cents]), [['1', 2800], ['2', 500]]);
+  assert.deepEqual(lotAges.get('31-60d').map(row => [row.units[0].lot, row.cents]), [['1', 1200]]);
+  assert.equal(ages.get('current').length, 0);
+  assert.equal(debtors.find(row => row.name === 'Ana').cents, 4500);
+  assert.deepEqual(totals, { sent: 0, GTQ: 4500, USD: 1500 });
+});

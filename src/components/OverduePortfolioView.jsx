@@ -45,6 +45,50 @@ const searchable = (value) =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
 
+const digitsOnly = (phone) => String(phone || "").replace(/\D/g, "");
+const commitmentDateLabel = (date) =>
+  date ? new Date(date + "T12:00:00Z").toLocaleDateString("es-GT", { timeZone: "America/Guatemala" }) : "—";
+
+function AgentFactoryCommitmentsTable({ commitments }) {
+  return (
+    <section className="rounded-xl border border-gray-100 bg-white">
+      <div className="border-b border-gray-100 px-4 py-4">
+        <h2 className="font-semibold text-[#053E68]">Compromisos de Agent Factory</h2>
+        <p className="mt-1 text-sm text-gray-500">
+          {commitments.length} registros vigentes para la cartera y búsqueda seleccionadas.
+        </p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[560px] text-left text-sm">
+          <thead className="bg-gray-50 text-gray-700">
+            <tr>
+              {["Cliente", "Teléfono", "Cartera", "Fecha acordada", "Cruce con SAP"].map((label) =>
+                <th scope="col" key={label} className="px-4 py-3 font-semibold">{label}</th>
+              )}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {commitments.map((item) => (
+              <tr key={JSON.stringify([item.tipo_cartera, item.nombre_cliente, item.telefono, item.fecha_compromiso_pago])}>
+                <td className="px-4 py-3 font-medium text-gray-800">{item.nombre_cliente || "—"}</td>
+                <td className="px-4 py-3 text-gray-700">{item.telefono || "—"}</td>
+                <td className="px-4 py-3 text-gray-700">{item.tipo_cartera === "edificios" ? "Edificios" : "Lotes"}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-gray-700">{commitmentDateLabel(item.fecha_compromiso_pago)}</td>
+                <td className="px-4 py-3 text-gray-700">
+                  {item.en_cartera_sap ? "Coincide con la cartera" : "Sin coincidencia en la cartera"}
+                </td>
+              </tr>
+            ))}
+            {!commitments.length && (
+              <tr><td colSpan={5} className="px-4 py-6 text-center text-gray-500">Sin compromisos para esta selección.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 const guatemalaToday = () => {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Guatemala",
@@ -158,7 +202,7 @@ function messageFor(response, detail) {
   if (response.status === 403)
     return "No tiene permisos para consultar la cartera vencida.";
   if (response.status === 503)
-    return "La cartera externa no está disponible. Intente actualizar más tarde.";
+    return detail || "La cartera externa no está disponible. Intente actualizar más tarde.";
   return detail || `No se pudo cargar la cartera vencida (${response.status}).`;
 }
 
@@ -201,6 +245,7 @@ export default function OverduePortfolioView() {
   const { areas } = useArea();
   const navigate = useNavigate();
   const [allClients, setAllClients] = useState([]);
+  const [agentFactoryCommitments, setAgentFactoryCommitments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [statementError, setStatementError] = useState("");
@@ -238,6 +283,18 @@ export default function OverduePortfolioView() {
   const [commitmentNotice, setCommitmentNotice] = useState("");
   const allowedSourcesKey = sapSources.slice().sort().join('|');
   const clients = useMemo(() => allClients.filter(client => allowedSourcesKey.split('|').includes(client.source) && (portfolioFilter === 'todo' || client.source === portfolioFilter)), [allClients, portfolioFilter, allowedSourcesKey]);
+  const visibleAgentFactoryCommitments = useMemo(() => {
+    const allowed = allowedSourcesKey.split("|");
+    const query = searchable(clientQuery.trim());
+    const phoneQuery = /^\+?[\d\s()-]+$/.test(query) ? digitsOnly(query) : "";
+    return agentFactoryCommitments.filter((item) => {
+      if (!allowed.includes(item.tipo_cartera) || (portfolioFilter !== "todo" && item.tipo_cartera !== portfolioFilter)) {
+        return false;
+      }
+      return !query || searchable(item.nombre_cliente).includes(query)
+        || (phoneQuery && digitsOnly(item.telefono).includes(phoneQuery));
+    });
+  }, [agentFactoryCommitments, allowedSourcesKey, portfolioFilter, clientQuery]);
   const selectAllRef = useRef(null);
   const loadSequence = useRef(0);
   const canViewBuildings = sapSources.includes("edificios");
@@ -252,10 +309,12 @@ export default function OverduePortfolioView() {
     setLoading(true);
     setError("");
     setAllClients([]);
+    setAgentFactoryCommitments([]);
     if (!preserveSelection) setSelectedClientIds(new Set());
     try {
       const sources = allowedSourcesKey.split('|').filter(Boolean);
       const clientsBySource = new Map();
+      const commitmentsBySource = new Map();
       let buildingProjects = new Map();
       if (canViewBuildings) {
         apiFetch("/api/v1/cobros/reminders/projects", { token: authToken, onUnauthorized: logout })
@@ -287,11 +346,14 @@ export default function OverduePortfolioView() {
           });
           if (!response.ok) {
             const body = await response.json().catch(() => ({}));
-            throw new Error(messageFor(response, typeof body.detail === "string" ? body.detail : ""));
+            const detail = typeof body.detail === "string" ? body.detail : body.detail?.message;
+            throw new Error(messageFor(response, detail));
           }
           const payload = await response.json();
           if (sequence !== loadSequence.current) return;
           clientsBySource.set(source, normalizeClients(payload, buildingProjects).filter(client => client.source === source));
+          const commitments = payload.compromisos_agent_factory || [];
+          commitmentsBySource.set(source, commitments.filter((item) => item.tipo_cartera === source));
           setAllClients(sources.flatMap(item => clientsBySource.get(item) || []));
         } catch (loadError) {
           if (loadError.message !== 'Unauthorized') errors.push(`${source}: ${loadError.message || 'No se pudo cargar la cartera.'}`);
@@ -299,6 +361,7 @@ export default function OverduePortfolioView() {
         }
       }));
       if (sequence !== loadSequence.current) return;
+      setAgentFactoryCommitments(sources.flatMap(source => commitmentsBySource.get(source) || []));
       const refreshedClients = sources.flatMap(source => clientsBySource.get(source) || []);
       const availableClientIds = new Set(refreshedClients.map((client) => client.id));
       const retainedClientIds = new Set(
@@ -1055,10 +1118,10 @@ export default function OverduePortfolioView() {
                               className="inline-flex items-center gap-2 p-1.5 text-[#053E68] hover:bg-gray-100 disabled:opacity-50">
                               <Pencil className="h-4 w-4" aria-hidden="true" />
                               {client.commitmentDate
-                                ? new Date(`${client.commitmentDate}T12:00:00Z`).toLocaleDateString("es-GT")
+                                ? commitmentDateLabel(client.commitmentDate)
                                 : "Asignar fecha"}
                             </button>
-                          ) : "—"}
+                          ) : commitmentDateLabel(client.commitmentDate)}
                         </td>
                         <td className="border-l border-gray-100 px-4 py-4 text-center">
                           {client.source === "edificios" && (
@@ -1225,6 +1288,9 @@ export default function OverduePortfolioView() {
             </table>
           </div>
         </section>
+      )}
+      {showCommitments && !loading && (!error || agentFactoryCommitments.length > 0) && (
+        <AgentFactoryCommitmentsTable commitments={visibleAgentFactoryCommitments} />
       )}
       {commitmentClient && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-[#053E68]/30 px-4">

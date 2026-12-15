@@ -87,7 +87,9 @@ export default function PortfolioOverview({ dashboard, sources, openProject }) {
   const [selected, setSelected] = useState(null);
   const detail = useRef(null);
   const controls = useRef(null);
-  const { rows, totals, ages, debtors } = dashboard;
+  const { rows, totals, debtors, lotAges, overdueLotCount } = dashboard;
+  const countByLot = sources.length === 1 && sources[0] === 'lotes';
+  const ages = countByLot ? lotAges : dashboard.ages;
   const projects = rows.filter(row => row.cents > 0).sort((a, b) => b.cents - a.cents);
   const select = range => {
     if (selected === range) { setSelected(null); return; }
@@ -99,13 +101,14 @@ export default function PortfolioOverview({ dashboard, sources, openProject }) {
   };
   return <div className="sap-overview space-y-5">
     <div className="sap-metrics">
-      <Metric icon={Users} label="Total deudores" value={count(debtors.length)} caption="Clientes con cuotas vencidas" />
+      <Metric icon={Users} label="Total deudores" value={count(countByLot ? overdueLotCount : debtors.length)}
+        caption={countByLot ? "Lotes con cuotas vencidas" : "Clientes con cuotas vencidas"} />
       <Metric icon={Wallet} label="Saldo exigible" value={sources.map(source => {
         const { currency } = portfolios[source];
         return <span key={source} className="block whitespace-nowrap">{money(totals[currency], currency)}</span>;
       })} caption="Saldo de cuotas vencidas" />
-      <Metric icon={AlertTriangle} label="Vencido 121+ días" tone="rose" value={count(ages.get('+120d').length)} caption="Clientes críticos" />
-      <Metric icon={CheckCircle2} label="Al día" tone="green" value={count(ages.get('current').length)} caption="Sin cuotas vencidas" />
+      <Metric icon={AlertTriangle} label="Vencido 121+ días" tone="rose" value={count(ages.get('+120d').length)} caption={countByLot ? "Lotes críticos" : "Clientes críticos"} />
+      <Metric icon={CheckCircle2} label="Al día" tone="green" value={count(ages.get('current').length)} caption={countByLot ? "Lotes sin cuotas vencidas" : "Clientes sin cuotas vencidas"} />
       <Metric icon={Building2} label="Proyectos activos" value={count(projects.length)} caption="Con saldo vencido" />
     </div>
     <div className="grid gap-5 xl:grid-cols-2">
@@ -128,7 +131,7 @@ export default function PortfolioOverview({ dashboard, sources, openProject }) {
         })}
       </section>
       <section className={panel}>
-        <h2 className={title}>Deudores por antigüedad</h2>
+        <h2 className={title}>{countByLot ? "Lotes por antigüedad" : "Deudores por antigüedad"}</h2>
         <div ref={controls} className="my-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
           {ranges.map(range => <button key={range[0]} type="button" data-tone={range[2]} aria-pressed={selected === range}
             aria-controls="sap-age-detail" onClick={() => select(range)} className="sap-range">
@@ -136,7 +139,9 @@ export default function PortfolioOverview({ dashboard, sources, openProject }) {
             <span className="text-xs font-semibold">{range[1]}</span>
           </button>)}
         </div>
-        <p className="text-xs leading-relaxed text-gray-500">Selecciona un rango para ver sus clientes y saldos. Un cliente puede aparecer en varios rangos y cuenta una sola vez en el total.</p>
+        <p className="text-xs leading-relaxed text-gray-500">{countByLot
+          ? "Cada lote cuenta una vez en el total y puede aparecer en varios rangos si tiene cuotas con distinta antigüedad."
+          : "Cada cliente cuenta una vez en el total y puede aparecer en varios rangos si tiene cuotas con distinta antigüedad."}</p>
         <h2 className={'mt-5 border-t border-gray-100 pt-5 ' + title}>Top deudores por saldo</h2>
         {sources.map(source => {
           const top = debtors.filter(row => row.source === source).slice(0, 8);

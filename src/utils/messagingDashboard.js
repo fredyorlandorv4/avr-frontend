@@ -3,12 +3,16 @@ import { overdueInstallmentTotal } from './overdueInstallments.js';
 import { buildingCompanyKey, buildingProjectsByCompany } from './buildingProjectMatch.js';
 import { DEBT_AGE_BUCKETS } from './portfolioMetrics.js';
 
+const ageGroups = () => new Map(['current', ...DEBT_AGE_BUCKETS].map(key => [key, []]));
+
 const normalize = value => String(value || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').replace(/\s+/g, ' ');
 
 export function buildMessagingDashboard(clients, deliveries, configs, today, customerDeliveries = [], projectStatus = []) {
   const projectsByCompany = buildingProjectsByCompany(configs);
   const buildingProject = company => projectsByCompany.get(buildingCompanyKey(company)) || company;
-  const ages = new Map(['current', ...DEBT_AGE_BUCKETS].map(key => [key, []]));
+  const ages = ageGroups();
+  const lotAges = ageGroups();
+  let overdueLotCount = 0;
   const debtors = [];
   const cutoff = Date.parse(today);
   const groups = new Map();
@@ -27,7 +31,7 @@ export function buildMessagingDashboard(clients, deliveries, configs, today, cus
     const balances = new Map();
     const units = [];
     let clientHasPending = Number(client.total_pendiente ?? client.saldo_total) > 0;
-    for (const lot of client.lotes || []) {
+    for (const [lotIndex, lot] of (client.lotes || []).entries()) {
       const company = source === 'edificios' ? lot.proyecto : client.empresa;
       const project = source === 'edificios' ? buildingProject(company) : lot.proyecto;
       const installments = lot.cuotas_atrasadas ?? lot.cuotas ?? lot.installments ?? [];
@@ -36,6 +40,7 @@ export function buildMessagingDashboard(clients, deliveries, configs, today, cus
       units.push(unit);
       let overdueCents = 0;
       const overdueMonths = new Set();
+      const lotBalances = new Map();
       for (const item of overdue) {
         const due = Date.parse(String(item.fecha_compromiso || item.fecha_vencimiento || '').slice(0, 10));
         const days = (cutoff - due) / 86400000;
@@ -48,6 +53,16 @@ export function buildMessagingDashboard(clients, deliveries, configs, today, cus
         const balance = balances.get(bucket);
         balance.cents += cents;
         balance.units.add(unit);
+        lotBalances.set(bucket, (lotBalances.get(bucket) || 0) + cents);
+      }
+      if (source === 'lotes') {
+        const lotInfo = { ...customerInfo, id: `${index}:${lotIndex}`, units: [unit] };
+        if (lotBalances.size) {
+          overdueLotCount += 1;
+          for (const [bucket, cents] of lotBalances) lotAges.get(bucket).push({ ...lotInfo, cents });
+        } else {
+          lotAges.get('current').push({ ...lotInfo, cents: 0 });
+        }
       }
       const group = groupFor(source, company, project);
       group.cents += overdueCents;
@@ -106,8 +121,10 @@ export function buildMessagingDashboard(clients, deliveries, configs, today, cus
     totals.sent += row.sent;
     totals[row.source === 'edificios' ? 'USD' : 'GTQ'] += row.cents;
   }
-  for (const entries of ages.values()) entries.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  for (const entries of [...ages.values(), ...lotAges.values()]) {
+    entries.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }
   debtors.sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name, 'es'));
-  return { rows: rows.filter(row => row.cents || row.sent), totals, ages, debtors, pendingClientCount: pendingClients.size, pendingProjectCount: statusByProject.size ? [...statusByProject.values()].filter(Boolean).length : pendingProjects.size,
+  return { rows: rows.filter(row => row.cents || row.sent), totals, ages, debtors, lotAges, overdueLotCount, pendingClientCount: pendingClients.size, pendingProjectCount: statusByProject.size ? [...statusByProject.values()].filter(Boolean).length : pendingProjects.size,
     currentProjectCount: [...statusByProject.values()].filter(pending => !pending).length };
 }
