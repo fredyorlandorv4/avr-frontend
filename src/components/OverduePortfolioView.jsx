@@ -4,6 +4,7 @@ import {
   ChevronRight,
   FileText,
   Loader2,
+  Pencil,
   RefreshCw,
   Phone,
   Send,
@@ -123,6 +124,8 @@ const normalizeClients = (payload, buildingProjects = new Map()) => {
         }).filter((lot) => !lot.hadInstallments || lot.installments.length > 0)
       : [];
     return {
+      commitmentKey: client.compromiso_key,
+      commitmentDate: client.fecha_compromiso_pago,
       source: client.tipo_cartera || 'lotes',
       hadLots: Array.isArray(lots) && lots.length > 0,
       currency: portfolioCurrency(client),
@@ -228,6 +231,11 @@ export default function OverduePortfolioView() {
   const [paymentFilter, setPaymentFilter] = useState("all");
   const [portfolioFilter, setPortfolioFilter] = useState('todo');
   const [showCommitments, setShowCommitments] = useState(false);
+  const [commitmentClient, setCommitmentClient] = useState(null);
+  const [commitmentDate, setCommitmentDate] = useState("");
+  const [commitmentSaving, setCommitmentSaving] = useState(false);
+  const [commitmentError, setCommitmentError] = useState("");
+  const [commitmentNotice, setCommitmentNotice] = useState("");
   const allowedSourcesKey = sapSources.slice().sort().join('|');
   const clients = useMemo(() => allClients.filter(client => allowedSourcesKey.split('|').includes(client.source) && (portfolioFilter === 'todo' || client.source === portfolioFilter)), [allClients, portfolioFilter, allowedSourcesKey]);
   const selectAllRef = useRef(null);
@@ -308,6 +316,43 @@ export default function OverduePortfolioView() {
       if (sequence === loadSequence.current) setLoading(false);
     }
   }, [authToken, logout, canViewBuildings, allowedSourcesKey, showCommitments]);
+
+  const editCommitment = (client) => {
+    setCommitmentClient(client);
+    setCommitmentDate(client.commitmentDate || "");
+    setCommitmentError("");
+    setCommitmentNotice("");
+  };
+
+  const saveCommitment = async (event) => {
+    event.preventDefault();
+    if (commitmentSaving || !commitmentDate) return;
+    setCommitmentSaving(true);
+    setCommitmentError("");
+    try {
+      const response = await apiFetch(
+        `/api/v1/cobros/payment-commitments/${commitmentClient.commitmentKey}`,
+        {
+          token: authToken,
+          onUnauthorized: logout,
+          method: "PUT",
+          body: { tipo: commitmentClient.source, fecha_compromiso_pago: commitmentDate },
+        },
+      );
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(typeof data.detail === "string" ? data.detail :
+          data.detail?.message || "No se pudo guardar el compromiso de pago.");
+      }
+      setCommitmentClient(null);
+      setCommitmentNotice(`Se guardó la fecha de compromiso de ${commitmentClient.name}.`);
+      await load();
+    } catch (saveError) {
+      if (saveError.message !== "Unauthorized") setCommitmentError(saveError.message);
+    } finally {
+      setCommitmentSaving(false);
+    }
+  };
 
   useEffect(() => {
     load();
@@ -849,6 +894,7 @@ export default function OverduePortfolioView() {
           <span aria-hidden="true" className="relative h-6 w-11 rounded-full bg-slate-300 transition-colors after:absolute after:left-1 after:top-1 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-[#0B5A8E] peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-[#0B5A8E] peer-disabled:opacity-50" />
           Compromisos de pago
         </label>
+        {commitmentNotice && <p role="status" className="mt-2 text-sm text-emerald-600">{commitmentNotice}</p>}
         {showCommitments && <p className="mt-2 text-xs text-gray-500">Clientes con compromiso vigente excluidos de la consulta principal.</p>}
         <div className="mt-5 grid gap-3 lg:grid-cols-4">
           <label className="text-sm font-medium text-gray-700">Cartera<select value={portfolioFilter} onChange={event => { setPortfolioFilter(event.target.value); setSelectedClientIds(new Set()); setProjectFilter(''); }} disabled={loading || blockingSend} className="mt-1.5 w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 font-normal outline-none focus:border-[#053E68]"><option value="todo">Todo</option>{sapSources.includes('lotes') && <option value="lotes">Lotes</option>}{sapSources.includes('edificios') && <option value="edificios">Edificios</option>}</select></label>
@@ -928,6 +974,7 @@ export default function OverduePortfolioView() {
                     "Teléfono principal",
                     "Cuotas atrasadas",
                     "Total pendiente",
+                    "Compromiso de pago",
                     "Estados de Cuenta",
                     "",
                   ].map((header, index) => (
@@ -1001,6 +1048,18 @@ export default function OverduePortfolioView() {
                         <td className="border-l border-gray-100 px-4 py-4 font-semibold text-[#053E68] whitespace-nowrap">
                           {formatPortfolioMoney(client.pendingTotal, client.currency)}
                         </td>
+                        <td className="border-l border-gray-100 px-4 py-4 whitespace-nowrap">
+                          {client.commitmentKey ? (
+                            <button type="button" onClick={() => editCommitment(client)} disabled={loading || commitmentSaving}
+                              aria-label={`Editar compromiso de pago de ${client.name}`}
+                              className="inline-flex items-center gap-2 p-1.5 text-[#053E68] hover:bg-gray-100 disabled:opacity-50">
+                              <Pencil className="h-4 w-4" aria-hidden="true" />
+                              {client.commitmentDate
+                                ? new Date(`${client.commitmentDate}T12:00:00Z`).toLocaleDateString("es-GT")
+                                : "Asignar fecha"}
+                            </button>
+                          ) : "—"}
+                        </td>
                         <td className="border-l border-gray-100 px-4 py-4 text-center">
                           {client.source === "edificios" && (
                             <button
@@ -1033,7 +1092,7 @@ export default function OverduePortfolioView() {
                       </tr>
                       {clientExpanded && (
                         <tr key={`${client.id}-lots`}>
-                          <td colSpan="8" className="p-4 bg-gray-50">
+                          <td colSpan="9" className="p-4 bg-gray-50">
                             <div className="space-y-3">
                               {client.lots.map((lot) => {
                                 const lotId = JSON.stringify([client.id, lot.project, lot.id]);
@@ -1155,7 +1214,7 @@ export default function OverduePortfolioView() {
                 {visibleClients.length === 0 && (
                   <tr>
                     <td
-                      colSpan="8"
+                      colSpan="9"
                       className="px-4 py-12 text-center text-gray-500"
                     >
                       No hay clientes que coincidan con los filtros.
@@ -1166,6 +1225,33 @@ export default function OverduePortfolioView() {
             </table>
           </div>
         </section>
+      )}
+      {commitmentClient && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-[#053E68]/30 px-4">
+          <form onSubmit={saveCommitment} role="dialog" aria-modal="true" aria-labelledby="commitment-title"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !commitmentSaving) setCommitmentClient(null);
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-xl">
+            <h2 id="commitment-title" className="text-lg font-bold text-[#053E68]">Compromiso de pago</h2>
+            <p className="text-sm text-gray-700">{commitmentClient.name}</p>
+            <label className="block text-sm font-medium text-gray-700">
+              Fecha acordada
+              <input type="date" autoFocus required value={commitmentDate} onChange={(event) => setCommitmentDate(event.target.value)}
+                disabled={commitmentSaving} className="mt-1 block w-full rounded-lg border border-gray-200 px-3 py-2" />
+            </label>
+            <p className="text-xs text-gray-500">Una fecha vigente mueve al cliente a la vista de compromisos de pago.</p>
+            {commitmentError && <p role="alert" className="text-sm text-red-600">{commitmentError}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setCommitmentClient(null)} disabled={commitmentSaving}
+                className="border-gray-200 px-4 py-2 text-sm text-gray-600">Cancelar</button>
+              <button type="submit" disabled={commitmentSaving || !commitmentDate}
+                className="rounded-lg bg-[#053E68] px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                {commitmentSaving ? "Guardando…" : "Guardar fecha"}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
       {showCampaignForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#053E68]/30 px-4">
