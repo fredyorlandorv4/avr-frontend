@@ -224,6 +224,7 @@ export default function OverduePortfolioView() {
   const [preparingMessages, setPreparingMessages] = useState(false);
   const [messageError, setMessageError] = useState("");
   const [messageSuccess, setMessageSuccess] = useState("");
+  const [omittedMessages, setOmittedMessages] = useState([]);
   const [clientQuery, setClientQuery] = useState("");
   const [projectFilter, setProjectFilter] = useState("");
   const [paymentFilter, setPaymentFilter] = useState("all");
@@ -360,6 +361,9 @@ export default function OverduePortfolioView() {
 
   const selectedClients = clients.filter((client) =>
     selectedClientIds.has(client.id),
+  );
+  const messageClients = selectedClients.filter(client =>
+    !projectFilter || client.lots.some(lot => lot.project === projectFilter)
   );
   const projectOptions = useMemo(
     () =>
@@ -605,11 +609,15 @@ export default function OverduePortfolioView() {
     if (!selected.length) return;
     setMessageError("");
     setMessageSuccess("");
+    setOmittedMessages([]);
     setPreparingMessages(true);
     try {
       const targets = messageTargetsFor(sourceClients, sourceIds, projectFilter);
       if (!targets.length) throw new Error("Los clientes seleccionados no tienen empresa, proyecto o identificación suficientes para preparar mensajes.");
-      let skipped = 0;
+      const skipped = [];
+      const selectedIds = new Set(selected.filter(client =>
+        !projectFilter || client.lots.some(lot => lot.project === projectFilter)
+      ).map(client => client.id));
       const groups = [];
       for (const source of ["lotes", "edificios"]) {
         if (source === "edificios") {
@@ -629,7 +637,7 @@ export default function OverduePortfolioView() {
           const next = dates.filter(({ days }) => days >= 0)
             .sort((a, b) => a.days - b.days)[0];
           if (!next) {
-            skipped += 1;
+            skipped.push({ ...selection, reason: "Sin fecha disponible para el recordatorio" });
             return;
           }
           const pending = remindersByDate.get(next.date) || [];
@@ -664,7 +672,7 @@ export default function OverduePortfolioView() {
             }
             const overdue = candidates.filter((item) => sameCustomer(item) && daysUntilPayment(item.due_date) < 0);
             if (!overdue.length) {
-              skipped += 1;
+              skipped.push({ ...selection, reason: "Sin coincidencia en SAP para la fecha seleccionada" });
               return;
             }
             overdue.forEach((item) => collections.push({
@@ -682,7 +690,7 @@ export default function OverduePortfolioView() {
         });
       }
       if (!groups.length) throw new Error("Ninguno de los clientes seleccionados tiene cuotas vencidas ni recordatorios disponibles.");
-      setMessageSelection({ groups, skipped });
+      setMessageSelection({ groups, skipped, selectedIds });
     } catch (prepareError) {
       if (prepareError.message !== "Unauthorized") setMessageError(prepareError.message || "No se pudieron preparar los mensajes.");
     } finally {
@@ -715,7 +723,8 @@ export default function OverduePortfolioView() {
     }
     setMessageError("");
     let queuedCount = 0;
-    const skippedRecipients = new Set();
+    const skippedRecipients = [...messageSelection.skipped];
+    const runIds = [];
     try {
       for (const group of groups) {
         const response = await apiFetch("/api/v1/cobros/reminders/send", {
@@ -748,23 +757,25 @@ export default function OverduePortfolioView() {
           }
           throw new Error(typeof detail === "string" ? detail : detail?.message || "No se pudieron encolar los mensajes.");
         }
-        (payload.skipped_candidates || []).forEach((item) => {
-          skippedRecipients.add(item.customer_name || item.customer_code || "Cliente sin nombre");
-        });
+        if (payload.run_id) runIds.push(payload.run_id);
+        skippedRecipients.push(...(payload.skipped_candidates || []));
         queuedCount += payload.selected_count ?? group.count;
         setMessageSelection((current) => current ? { ...current, groups: current.groups.slice(1) } : null);
       }
       setMessageSuccess(
-        `${queuedCount ? `${queuedCount} selección${queuedCount === 1 ? "" : "es"} encolada${queuedCount === 1 ? "" : "s"} para envío.` : "No había selecciones nuevas para encolar."}${skippedRecipients.size ? ` No se reenviará a ${[...skippedRecipients].join(", ")} porque ya tiene un envío en curso o aceptado.` : ""}`,
+        `${queuedCount} mensajes encolados. ${skippedRecipients.length} omitidos.${runIds.length ? ` Envío ${runIds.join(", ")}.` : ""}`,
       );
       setMessageSelection(null);
-      setSelectedClientIds((current) => !hasLots || current === submittedIds ? new Set() : current);
+      setSelectedClientIds(current => current === submittedIds
+        ? new Set([...current].filter(id => !messageSelection.selectedIds.has(id)))
+        : current);
     } catch (requestError) {
       if (requestError.message !== "Unauthorized")
         setMessageError(
-          `${queuedCount ? `${queuedCount} selección(es) ya encolada(s). ` : ""}${skippedRecipients.size ? `Omitidos por envío previo o en curso: ${[...skippedRecipients].join(", ")}. ` : ""}${requestError.message || "No se pudieron encolar los mensajes."}`,
+          `${queuedCount ? `${queuedCount} mensajes ya encolados. ` : ""}${requestError.message || "No se pudieron encolar los mensajes."}`,
         );
     } finally {
+      setOmittedMessages(skippedRecipients);
       setQueueingLots(false);
       setSendingMessages(false);
     }
@@ -854,13 +865,13 @@ export default function OverduePortfolioView() {
             <button
               onClick={() => prepareMessageSend()}
               disabled={
-                loading || selectedClientIds.size === 0 || sendingMessages || preparingMessages || showCommitments
+                loading || !messageClients.length || sendingMessages || preparingMessages || showCommitments
               }
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#0B5A8E] px-4 py-2 text-sm font-medium text-white hover:bg-[#053E68] disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
               {preparingMessages ? "Verificando…" : "Enviar Mensaje"}
-              {selectedClientIds.size ? ` (${selectedClientIds.size})` : ""}
+              {messageClients.length ? ` (${messageClients.length})` : ""}
             </button>
           </div>
         </div>
@@ -879,6 +890,22 @@ export default function OverduePortfolioView() {
             <RefreshCw aria-hidden="true" className="h-4 w-4 animate-spin" />
             Encolando mensajes. Puedes seguir usando la consulta SAP.
           </p>
+        )}
+        {omittedMessages.length > 0 && (
+          <details className="mt-4 rounded-lg border border-amber-400/50 px-4 py-3 text-sm">
+            <summary className="cursor-pointer font-semibold">Ver motivos de omisión ({omittedMessages.length})</summary>
+            <ul className="mt-2 max-h-56 divide-y divide-slate-400/25 overflow-auto">
+              {omittedMessages.map((item, index) => {
+                const previous = item.previous_delivery;
+                const reason = previous
+                  ? `${previous.status === "accepted" ? "Aceptado por Evolution" : "En curso"} · envío ${previous.run_id} del ${previous.run_date.split("-").reverse().join("/")}`
+                  : item.reason || "Envío previo o en curso";
+                return <li key={index} className="py-2">
+                  <strong>{item.customer_name || item.customer_code}</strong> · {item.project_name} · {reason}
+                </li>;
+              })}
+            </ul>
+          </details>
         )}
         {messageSuccess && (
           <p className="mt-4 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
@@ -1383,7 +1410,7 @@ export default function OverduePortfolioView() {
                 <b className="text-slate-800">
                   {messageSelection.groups.reduce((total, group) => total + group.count, 0)}
                 </b>{" "}
-                selecciones listas para encolar. Si hay cuotas vencidas y próximas del mismo cliente y empresa, se incluirán en un mismo mensaje.
+                selecciones de {messageSelection.selectedIds.size} clientes. Al confirmar se comprobarán los envíos previos. Si hay cuotas vencidas y próximas del mismo cliente y empresa, se incluirán en un mismo mensaje.
               </p>
               {messageSelection.groups.map((group, index) => (
                 <p key={`${group.type}-${index}`}>{group.count} de {group.type.toLowerCase()}{group.count === 1 ? "" : "s"} · {group.body.tipo_cartera === "edificios" ? "Edificios" : "Lotes"}{group.body.due_date ? ` (vencen ${group.body.due_date})` : ""}</p>
@@ -1410,9 +1437,9 @@ export default function OverduePortfolioView() {
                   </label>
                 </fieldset>
               )}
-              {messageSelection.skipped > 0 && (
+              {messageSelection.skipped.length > 0 && (
                 <p className="rounded-lg bg-amber-50 p-3 text-amber-800">
-                  {messageSelection.skipped} selección(es) no se enviarán porque no aparecen como recordatorio disponible en SAP.
+                  {messageSelection.skipped.length} selección(es) no se enviarán porque no aparecen como recordatorio disponible en SAP.
                 </p>
               )}
               {messageError && <p className="rounded-lg bg-red-50 p-3 text-red-700">{messageError}</p>}
