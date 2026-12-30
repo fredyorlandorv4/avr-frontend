@@ -383,11 +383,11 @@ function CarmenTestModal({ onClose }) {
       return "La prueba permite hasta 20 lotes o unidades y 100 cuotas.";
     const today = guatemalaDate();
     const latest = shiftDate(today, 3);
-    const lastReminderMonth = shiftDate(today, 5).slice(0, 7);
+    const lastReminderMonth = today.slice(0, 7);
     const overdue = form.installments.filter((item) => item.due_date < today);
     const upcoming = form.installments.filter((item) => item.due_date >= today);
     if (form.message_type === "collection" && upcoming.some(item => item.due_date.slice(0, 7) > lastReminderMonth))
-      return "El cobro admite recordatorios del mes actual y, a cuatro días o menos del cierre, del siguiente.";
+      return "El cobro solo admite cuotas por vencer del mes actual.";
     if (form.message_type === "collection" && !overdue.length)
       return "Para un cobro agrega al menos una cuota vencida antes de hoy.";
     if (form.message_type === "reminder" && (overdue.length || new Set(upcoming.map((item) => item.due_date)).size !== 1))
