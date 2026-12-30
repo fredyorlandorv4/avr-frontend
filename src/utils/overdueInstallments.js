@@ -19,7 +19,7 @@ function validDate(value) {
     ? { year, month } : null;
 }
 
-export function groupOverdueInstallments(installments) {
+export function groupOverdueInstallments(installments, today) {
   if (!Array.isArray(installments)) return [];
   const groups = new Map();
 
@@ -30,10 +30,12 @@ export function groupOverdueInstallments(installments) {
     const date = validDate(dueDate);
     const key = date ? `${date.year}-${String(date.month).padStart(2, '0')}` : `sin-fecha-${index}`;
     const balance = Number(field(installment, ['total_a_pagar', 'saldo', 'monto_pendiente'], 0)) || 0;
+    const overdueCents = date && today && dueDate < today && balance > 0 ? Math.round(balance * 100) : 0;
     const group = groups.get(key);
 
     if (group) {
       group.totalCents += Math.round(balance * 100);
+      if (today) group.overdueCents += overdueCents;
       if (date && balance > 0) group.dueDates.add(dueDate);
       // Ante varias fechas del mismo mes se muestra la primera que vence.
       if (String(dueDate) < String(group.dueDate)) {
@@ -47,6 +49,7 @@ export function groupOverdueInstallments(installments) {
         age: field(installment, ['antiguedad'], '—'),
         concept: date ? `Cuota ${monthNames[date.month - 1]}` : field(installment, ['concepto', 'description'], '—'),
         totalCents: Math.round(balance * 100),
+        ...(today ? { overdueCents } : {}),
         dueDates: new Set(date && balance > 0 ? [dueDate] : []),
       });
     }
@@ -60,6 +63,16 @@ export function groupOverdueInstallments(installments) {
       number: index + 1,
       total: group.totalCents / 100,
     }));
+}
+
+export function overdueMonthCount(installments, today) {
+  const months = new Set();
+  for (const installment of installments) {
+    for (const date of installment.dueDates) {
+      if (date < today) months.add(date.slice(0, 7));
+    }
+  }
+  return months.size;
 }
 
 // Conserva deudas anteriores y del mes actual; las cuotas posteriores no son
@@ -101,7 +114,10 @@ export function matchesPaymentStatus(installments, status, daysUntilPayment) {
 
 export function campaignDebtColumns(lot) {
   const installments = Array.isArray(lot?.installments) ? lot.installments : [];
-  const monthAmounts = installments.slice(0, 3).map((installment) => Number(installment?.total) || 0);
+  const monthAmounts = installments
+    .map(item => item?.overdueCents == null ? Number(item?.total) : item.overdueCents / 100)
+    .filter(amount => amount > 0)
+    .slice(0, 3);
 
   return {
     'Mes 1': monthAmounts[0] || 0,

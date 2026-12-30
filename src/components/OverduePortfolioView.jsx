@@ -22,6 +22,7 @@ import {
   groupOverdueInstallments,
   matchesPaymentStatus,
   overdueInstallmentTotal,
+  overdueMonthCount,
 } from "../utils/overdueInstallments.js";
 import { portfolioClientId } from "../utils/accessScopes.js";
 import { portfolioCurrency, formatPortfolioMoney } from "../utils/portfolioMoney.js";
@@ -90,7 +91,7 @@ const normalizeClients = (payload, buildingProjects = new Map()) => {
     const normalizedLots = Array.isArray(lots)
       ? lots.map((lot, lotIndex) => {
           const rawInstallments = value(lot, ["cuotas_atrasadas", "cuotas", "installments"], []);
-          const allInstallments = groupOverdueInstallments(rawInstallments);
+          const allInstallments = groupOverdueInstallments(rawInstallments, today);
           const installments = currentMonthBuildingInstallments(allInstallments, today);
           return {
             id: String(
@@ -110,10 +111,7 @@ const normalizeClients = (payload, buildingProjects = new Map()) => {
               ["lote", "nombre_lote", "codigo_lote"],
               "Lote sin nombre",
             ),
-            overdueInstallments: installments.reduce(
-              (count, installment) => count + installment.dueDates.filter((date) => daysUntilPayment(date) < 0).length,
-              0,
-            ),
+            overdueInstallments: overdueMonthCount(installments, today),
             pendingTotal: allInstallments.length
               ? overdueInstallmentTotal(rawInstallments, today)
               : amount(lot, [
@@ -145,10 +143,7 @@ const normalizeClients = (payload, buildingProjects = new Map()) => {
         ["telefono_principal", "telefono", "phone"],
         "Sin teléfono",
       ),
-      overdueInstallments: normalizedLots.reduce(
-        (total, lot) => total + lot.overdueInstallments,
-        0,
-      ),
+      overdueInstallments: overdueMonthCount(normalizedLots.flatMap(lot => lot.installments), today),
       pendingTotal: normalizedLots.length
         ? normalizedLots.reduce((sum, lot) => sum + Math.round(lot.pendingTotal * 100), 0) / 100
         : amount(client, ["total_pendiente", "saldo_total"]),

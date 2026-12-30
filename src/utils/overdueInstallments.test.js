@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { campaignDebtColumns, currentMonthBuildingInstallments, groupOverdueInstallments, matchesPaymentStatus, overdueInstallmentTotal } from './overdueInstallments.js';
+import { campaignDebtColumns, currentMonthBuildingInstallments, groupOverdueInstallments, matchesPaymentStatus, overdueInstallmentTotal, overdueMonthCount } from './overdueInstallments.js';
+
+test('cuenta noviembre una vez aunque cambien fecha y lote, separando periodos anuales', () => {
+  const rows = [1, 7, 15, 21, 30].map(day => ({
+    fecha_compromiso: '2026-11-' + String(day).padStart(2, '0'), saldo: 10,
+  }));
+  const installments = groupOverdueInstallments(rows);
+  assert.equal(overdueMonthCount(installments, '2026-12-15'), 1);
+  assert.equal(installments[0].total, 50);
+  const more = groupOverdueInstallments([
+    { fecha_compromiso: '2025-11-30', saldo: 45 },
+    { fecha_compromiso: '2026-11-30', saldo: 50 },
+    { fecha_compromiso: '2026-12-15', saldo: 25 },
+  ]);
+  assert.equal(overdueMonthCount([...installments, ...more], '2026-12-15'), 2);
+});
 
 test('Edificios conserva cuotas vencidas y del mes actual, excluyendo meses posteriores incluso al cambiar de año', () => {
   const rows = ['2026-11-30', '2026-12-31', '2027-01-01'].map(fecha_compromiso => ({ fecha_compromiso, saldo: 100 }));
@@ -82,6 +97,18 @@ test('clasifica recordatorios con más de tres días y respeta los límites de l
     }
   }
   assert.equal(matchesPaymentStatus(installments, 'reminder', () => null), false);
+});
+
+test('la carga de cobros omite vencimientos futuros incluso en un mes con deuda', () => {
+  const installments = groupOverdueInstallments([
+    { fecha_compromiso: '2026-11-01', saldo: 25 },
+    { fecha_compromiso: '2026-11-12', saldo: 75 },
+    { fecha_compromiso: '2026-11-30', saldo: 15 },
+    { fecha_compromiso: '2026-12-01', saldo: 45 },
+  ], '2026-11-20');
+  assert.deepEqual(campaignDebtColumns({ installments, pendingTotal: 100 }), {
+    'Mes 1': 100, 'Mes 2': 0, 'Mes 3': 0, TOTAL: 100,
+  });
 });
 
 test('genera las columnas requeridas por la campaña de cobros desde Consulta SAP', () => {

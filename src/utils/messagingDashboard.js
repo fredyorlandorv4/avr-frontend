@@ -23,6 +23,7 @@ export function buildMessagingDashboard(clients, deliveries, configs, today, cus
     if (!groups.has(key)) groups.set(key, { key, source, company: company || 'Sin empresa', project: project || 'Sin proyecto', cents: 0, sent: 0, customers: new Map() });
     return groups.get(key);
   };
+  const monthsByCustomer = new Map();
   for (const [index, client] of (clients || []).entries()) {
     const source = client.tipo_cartera || 'lotes';
     // SAP already scopes a client by source, company and (in buildings) project.
@@ -70,7 +71,10 @@ export function buildMessagingDashboard(clients, deliveries, configs, today, cus
         const customerKey = normalize(client.codigo_cliente || client.nombre_cliente);
         const customer = group.customers.get(customerKey) || { key: customerKey, code: client.codigo_cliente, name: client.nombre_cliente, cents: 0, installments: 0, sent: 0 };
         customer.cents += overdueCents;
-        customer.installments += overdueMonths.size;
+        const months = monthsByCustomer.get(customer) ?? new Set();
+        for (const month of overdueMonths) months.add(month);
+        monthsByCustomer.set(customer, months);
+        customer.installments = months.size;
         group.customers.set(customerKey, customer);
       }
       const hasPending = Number(lot.total_pendiente_lote ?? lot.total_pendiente ?? lot.subtotal) > 0 ||
